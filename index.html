@@ -1,0 +1,342 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>LNG FSRU fleet map</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><circle cx='8' cy='8' r='6' fill='%232a78d6'/></svg>">
+<script src="https://unpkg.com/maplibre-gl@5.6.0/dist/maplibre-gl.js"></script>
+<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.6.0/dist/maplibre-gl.css">
+<style>
+  :root {
+    color-scheme: light;
+    --surface: #fcfcfb;
+    --plane: #f9f9f7;
+    --ink: #0b0b0b;
+    --ink-2: #52514e;
+    --muted: #898781;
+    --hairline: #e1e0d9;
+    --anchored: #2a78d6;
+    --transit: #eb6834;
+    --stale: #898781;
+    --ring: #fcfcfb;
+    --tiles: light;
+  }
+  :root.dark {
+    color-scheme: dark;
+    --surface: #1a1a19;
+    --plane: #0d0d0d;
+    --ink: #ffffff;
+    --ink-2: #c3c2b7;
+    --muted: #898781;
+    --hairline: #2c2c2a;
+    --anchored: #3987e5;
+    --transit: #d95926;
+    --stale: #898781;
+    --ring: #1a1a19;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    font: 13px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+    color: var(--ink); background: var(--plane);
+    display: flex; flex-direction: column;
+  }
+  header {
+    display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
+    padding: 8px 14px; background: var(--surface);
+    border-bottom: 1px solid var(--hairline);
+  }
+  header h1 { font-size: 14px; margin: 0; font-weight: 600; }
+  #updated { color: var(--muted); }
+  .legend { display: flex; gap: 12px; align-items: center; margin-left: auto; }
+  .legend span { display: inline-flex; align-items: center; gap: 5px; color: var(--ink-2); }
+  .dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+  .tri { width: 0; height: 0; border-left: 5px solid transparent;
+         border-right: 5px solid transparent; border-bottom: 10px solid var(--transit); }
+  #theme-btn {
+    border: 1px solid var(--hairline); background: none; color: var(--ink-2);
+    border-radius: 6px; padding: 3px 9px; cursor: pointer; font: inherit;
+  }
+  main { flex: 1; display: flex; min-height: 0; }
+  #panel {
+    width: 290px; background: var(--surface); border-right: 1px solid var(--hairline);
+    display: flex; flex-direction: column; min-height: 0;
+  }
+  #tabs { display: flex; border-bottom: 1px solid var(--hairline); }
+  #tabs button {
+    flex: 1; border: none; background: none; color: var(--muted);
+    padding: 8px; cursor: pointer; font: inherit; font-weight: 600;
+  }
+  #tabs button.active { color: var(--ink); box-shadow: inset 0 -2px var(--anchored); }
+  #search {
+    margin: 8px; padding: 5px 9px; border: 1px solid var(--hairline); border-radius: 6px;
+    background: var(--plane); color: var(--ink); font: inherit;
+  }
+  #list, #events { overflow-y: auto; flex: 1; margin: 0; padding: 0; list-style: none; }
+  #list li, #events li {
+    padding: 7px 12px; border-bottom: 1px solid var(--hairline); cursor: pointer;
+  }
+  #list li:hover, #events li:hover { background: var(--plane); }
+  #list li.nopos { cursor: default; }
+  .vname { font-weight: 600; display: flex; align-items: center; gap: 6px; }
+  .vsub, .esub { color: var(--muted); font-size: 12px; }
+  .etype { font-weight: 600; }
+  .etype.departed { color: var(--transit); }
+  #map { flex: 1; }
+  .maplibregl-popup-content {
+    background: var(--surface); color: var(--ink);
+    border-radius: 8px; padding: 12px 14px; box-shadow: 0 4px 16px rgba(0,0,0,.25);
+    font: 12px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; min-width: 230px;
+  }
+  .maplibregl-popup-tip { border-top-color: var(--surface) !important; border-bottom-color: var(--surface) !important; }
+  .maplibregl-popup-close-button { color: var(--muted); font-size: 16px; }
+  .pop h3 { margin: 0 0 2px; font-size: 13px; }
+  .pop .mode { font-size: 11px; font-weight: 600; margin-bottom: 6px; }
+  .pop table { border-collapse: collapse; width: 100%; }
+  .pop td { padding: 1px 0; vertical-align: top; }
+  .pop td:first-child { color: var(--muted); padding-right: 10px; white-space: nowrap; }
+  .pop a { color: var(--anchored); }
+  .marker { cursor: pointer; }
+  .marker .shape { transition: transform .2s; }
+  @media (max-width: 640px) {
+    #panel { display: none; }
+    .legend { margin-left: 0; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>LNG FSRU fleet map</h1>
+  <span id="updated">loading…</span>
+  <div class="legend">
+    <span><i class="dot" style="background:var(--anchored)"></i>anchored</span>
+    <span><i class="tri"></i>in transit</span>
+    <span><i class="dot" style="background:var(--stale);opacity:.55"></i>stale &gt;6 h</span>
+    <button id="theme-btn">dark</button>
+  </div>
+</header>
+<main>
+  <div id="panel">
+    <div id="tabs">
+      <button id="tab-fleet" class="active">Fleet</button>
+      <button id="tab-events">Events</button>
+    </div>
+    <input id="search" placeholder="filter vessels…" hidden="">
+    <ul id="list"></ul>
+    <ul id="events" hidden=""></ul>
+  </div>
+  <div id="map"></div>
+</main>
+<script>
+"use strict";
+
+const CARTO_ATTR = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a> &middot; AIS via <a href="https://aisstream.io">aisstream.io</a>';
+const STALE_HOURS = 6;
+
+function rasterStyle(mode) {
+  return {
+    version: 8,
+    sources: { carto: {
+      type: "raster", tileSize: 256, attribution: CARTO_ATTR,
+      tiles: ["a", "b", "c", "d"].map(s =>
+        `https://${s}.basemaps.cartocdn.com/${mode === "dark" ? "dark_all" : "light_all"}/{z}/{x}/{y}.png`),
+    }},
+    layers: [{ id: "base", type: "raster", source: "carto" }],
+  };
+}
+
+// ---- theme ----
+const root = document.documentElement;
+function setTheme(mode, repaintMap = true) {
+  root.classList.toggle("dark", mode === "dark");
+  document.getElementById("theme-btn").textContent = mode === "dark" ? "light" : "dark";
+  localStorage.setItem("theme", mode);
+  if (repaintMap && window.map) map.setStyle(rasterStyle(mode));
+  if (window.fleet) renderAll();
+}
+const startTheme = localStorage.getItem("theme") ||
+  (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+setTheme(startTheme, false);
+document.getElementById("theme-btn").onclick = () =>
+  setTheme(root.classList.contains("dark") ? "light" : "dark");
+
+// ---- map (a WebGL failure must not take the fleet list down with it) ----
+let map = null;
+try {
+  map = new maplibregl.Map({
+    container: "map",
+    style: rasterStyle(startTheme),
+    center: [20, 20], zoom: 1.6,
+    attributionControl: { compact: false },
+  });
+  map.addControl(new maplibregl.NavigationControl({ showCompass: false }));
+} catch (err) {
+  document.getElementById("map").textContent = `map failed to initialize: ${err.message}`;
+}
+
+// ---- data + rendering ----
+let fleet = null, geo = null, events = [];
+const markers = new Map();   // imo -> maplibregl.Marker
+
+function hoursAgo(iso) {
+  return iso ? (Date.now() - Date.parse(iso)) / 3.6e6 : Infinity;
+}
+function rel(iso) {
+  const h = hoursAgo(iso);
+  if (!isFinite(h)) return "never";
+  if (h < 1) return `${Math.round(h * 60)} min ago`;
+  if (h < 48) return `${Math.round(h)} h ago`;
+  return `${Math.round(h / 24)} d ago`;
+}
+function esc(s) {
+  return String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+}
+function stateOf(p) {
+  if (hoursAgo(p.last_seen) > STALE_HOURS) return "stale";
+  return p.mode === "in_transit" ? "transit" : "anchored";
+}
+
+function markerEl(p, state) {
+  const el = document.createElement("div");
+  el.className = "marker";
+  el.setAttribute("aria-label", p.name);
+  const s = document.createElement("div");
+  s.className = "shape";
+  if (state === "transit") {
+    s.style.cssText = "width:0;height:0;border-left:7px solid transparent;" +
+      "border-right:7px solid transparent;border-bottom:15px solid var(--transit);" +
+      `filter:drop-shadow(0 0 1.5px var(--ring));transform:rotate(${p.cog || 0}deg)`;
+  } else {
+    const c = state === "stale" ? "var(--stale)" : "var(--anchored)";
+    s.style.cssText = `width:11px;height:11px;border-radius:50%;background:${c};` +
+      `border:2px solid var(--ring);${state === "stale" ? "opacity:.55" : ""}`;
+  }
+  el.appendChild(s);
+  return el;
+}
+
+function popupHTML(p) {
+  const state = stateOf(p);
+  const modeTxt = { anchored: "anchored", transit: "in transit", stale: "position stale" }[state];
+  const modeCol = { anchored: "var(--anchored)", transit: "var(--transit)", stale: "var(--muted)" }[state];
+  const row = (k, v) => v ? `<tr><td>${k}</td><td>${esc(v)}</td></tr>` : "";
+  return `<div class="pop"><h3>${esc(p.name)}</h3>
+    <div class="mode" style="color:${modeCol}">&#9679; ${modeTxt} &middot; seen ${rel(p.last_seen)}</div>
+    <table>
+    ${row("type", p.vessel_type)}
+    ${row("owner", p.owner)}
+    ${row("operator", p.operator)}
+    ${row("builder", p.builder)}
+    ${row("capacity", p.capacity && `${Number(p.capacity).toLocaleString()} ${p.capacity_units || ""}`)}
+    ${row("propulsion", p.propulsion)}
+    ${row("delivered", p.delivery_year)}
+    ${row("speed", p.sog != null ? `${p.sog} kn` : "")}
+    <tr><td>IMO / MMSI</td><td><a href="https://www.vesselfinder.com/vessels/details/${p.imo}" target="_blank" rel="noopener">${p.imo}</a> / ${esc(p.mmsi)}</td></tr>
+    </table></div>`;
+}
+
+function renderMarkers() {
+  for (const m of markers.values()) m.remove();
+  markers.clear();
+  if (!geo || !map) return;
+  for (const f of geo.features) {
+    const p = f.properties, state = stateOf(p);
+    const el = markerEl(p, state);
+    const mk = new maplibregl.Marker({ element: el, rotationAlignment: "map" })
+      .setLngLat(f.geometry.coordinates)
+      .setPopup(new maplibregl.Popup({ offset: 12 }).setHTML(popupHTML(p)))
+      .addTo(map);
+    markers.set(p.imo, mk);
+  }
+}
+
+function renderList() {
+  const q = document.getElementById("search").value.toLowerCase();
+  const positioned = new Map((geo?.features || []).map(f => [f.properties.imo, f]));
+  const ul = document.getElementById("list");
+  ul.innerHTML = "";
+  for (const v of fleet) {
+    const hay = `${v.name} ${v.owner} ${v.vessel_type}`.toLowerCase();
+    if (q && !hay.includes(q)) continue;
+    const f = positioned.get(v.imo);
+    const li = document.createElement("li");
+    const state = f ? stateOf(f.properties) : null;
+    const dot = state === "transit"
+      ? '<i class="tri" style="transform:scale(.8)"></i>'
+      : `<i class="dot" style="background:${state === "anchored" ? "var(--anchored)" : "var(--stale)"};${state !== "anchored" ? "opacity:.55" : ""}"></i>`;
+    li.innerHTML = `<div class="vname">${dot}${esc(v.name)}</div>
+      <div class="vsub">${esc(v.vessel_type)} &middot; ${esc(v.owner || "—")}${f ? " · seen " + rel(f.properties.last_seen) : " · no position yet"}</div>`;
+    if (f) {
+      li.onclick = () => {
+        map.flyTo({ center: f.geometry.coordinates, zoom: 9 });
+        markers.get(v.imo)?.togglePopup();
+      };
+    } else li.className = "nopos";
+    ul.appendChild(li);
+  }
+}
+
+function renderEvents() {
+  const ul = document.getElementById("events");
+  ul.innerHTML = "";
+  const recent = [...events].reverse().slice(0, 50);
+  if (!recent.length) {
+    ul.innerHTML = '<li class="nopos"><span class="esub">no relocation events yet</span></li>';
+    return;
+  }
+  for (const e of recent) {
+    const li = document.createElement("li");
+    li.innerHTML = `<div class="etype ${e.type}">${e.type === "departed" ? "▲ departed" : "● settled"}</div>
+      <div>${esc(e.name)}</div>
+      <div class="esub">${e.ts.slice(0, 16).replace("T", " ")} UTC${e.km_from_anchor ? ` · ${e.km_from_anchor} km from anchor` : ""}</div>`;
+    li.onclick = () => map.flyTo({ center: [e.lon, e.lat], zoom: 9 });
+    ul.appendChild(li);
+  }
+}
+
+function renderHeader() {
+  const feats = geo?.features || [];
+  const counts = { anchored: 0, transit: 0, stale: 0 };
+  for (const f of feats) counts[stateOf(f.properties)]++;
+  const unseen = fleet.length - feats.length;
+  document.getElementById("updated").textContent =
+    `updated ${rel(geo?.generated)} · ${counts.anchored} anchored · ${counts.transit} in transit · ` +
+    `${counts.stale + unseen} stale/unseen of ${fleet.length}`;
+}
+
+function renderAll() { renderHeader(); renderMarkers(); renderList(); renderEvents(); }
+
+async function load() {
+  const bust = `?t=${Math.floor(Date.now() / 60000)}`;
+  const [f, g, e] = await Promise.all([
+    fetch("data/fleet.json" + bust).then(r => r.json()),
+    fetch("data/latest.geojson" + bust).then(r => r.ok ? r.json() : null),
+    fetch("data/events.json" + bust).then(r => r.ok ? r.json() : []),
+  ]);
+  fleet = f; geo = g; events = e;
+  renderAll();
+}
+
+// ---- panel tabs ----
+const tabs = { fleet: document.getElementById("tab-fleet"), events: document.getElementById("tab-events") };
+function showTab(which) {
+  tabs.fleet.classList.toggle("active", which === "fleet");
+  tabs.events.classList.toggle("active", which === "events");
+  document.getElementById("list").hidden = which !== "fleet";
+  document.getElementById("search").hidden = which !== "fleet";
+  document.getElementById("events").hidden = which !== "events";
+}
+tabs.fleet.onclick = () => showTab("fleet");
+tabs.events.onclick = () => showTab("events");
+document.getElementById("search").oninput = renderList;
+showTab("fleet");
+
+load().catch(err => {
+  document.getElementById("updated").textContent = `failed to load data: ${err.message}`;
+});
+setInterval(() => load().catch(() => {}), 60000);
+</script>
+</body>
+</html>
