@@ -2,3 +2,6 @@ __pycache__/
 .env
 work/
 .DS_Store
+
+# codegraph local index (derived)
+.codegraph/
