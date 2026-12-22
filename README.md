@@ -18,7 +18,7 @@ aisstream.io ──ws──> .github/workflows/collect.yml (cron */20)
 GitHub Pages serves index.html + data/  (frontend polls every 60 s)
 ```
 
-- `data/fleet.json` — the fleet roster (58 active FSRUs/FSUs), curated
+- `data/fleet.json` — the fleet roster (66 active FSRUs/FSUs), curated
   public-knowledge fields exported from the lng-carriers-researcher backend.
 - `data/imo_mmsi.csv` — IMO→MMSI map (AIS keys on MMSI; the backend keys on IMO).
 - `data/latest.geojson` — newest known position per vessel + metadata
